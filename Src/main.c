@@ -1,45 +1,26 @@
-/********************************************************/
-/*  FreeRTOS Project - no CMSIS	/ MXCube / HAL  		*/
-/*	FreeRTOS Kernel V11.1.0	- Avril 2026				*/
-/********************************************************/
-
-
+/*******************************************************************************************/
+/*  FreeRTOS Project - no CMSIS	/ MXCube / HAL  *  FreeRTOS Kernel V11.1.0  *  Avril 2026									*/
+/*
+ * Example with several components:
+ * - Internal STM32 sensors values (temp, voltage) displayed via SSD1306 (Oled driver)
+ * -
+ * 														*/
+/********************************************************************************************/
 // GPIOG->ODR^=GPIO_ODR_OD6; //toggle PG6 (green)
 // turns off: GPIOG->BSRR = GPIO_BSRR_BS6;
 // GPIOD->ODR^=GPIO_ODR_OD4; // orange
 //GPIOD->BSRR = GPIO_BSRR_BS4; // turns off oarange
-#include "stm32f469xx.h"
-#include <stdint.h>
-#include <stdio.h>
-#include <string.h>
+
 #include "main.h"
-#include "myTimers.h"
-#include "myConfig.h"
-#include "myFirst_adc.h"
-
-#include "FreeRTOS.h"   // Must come first! Contains the kernel configuration.
-#include "task.h"       // Required for xTaskCreate, vTaskStartScheduler, and vTaskDelay.
-#include "queue.h"	// Queues or Semaphores/Mutexes are used
-#include "semphr.h"	// Specifically for Semaphores and Mutexes (it actually relies on queue.h).
-#include "timers.h"	// If configUSE_TIMERS is set to 1
-#include "event_groups.h"	// set configUSE_EVENT_GROUPS to 1 is set
-//#include "stream_buffer.h"	// Stream or Message buffers are used
-
-#include "BareM_Def.h"
+#include <math.h>
+#include <stdarg.h>
 #include "I2C.h"
-#include "ssd1306.h"
-#include "ssd1306_fonts.h"
-//#include "ssd1306_tests.h" // to remove
 
 TimerHandle_t xMyHeartBeatTimer;
-
 UBaseType_t uxHighWaterMark;
-uint8_t alt = 0; // alternate internal sensor of STM: +Vdd or +Vbat
-float temper = 0, humidity = 0;
-uint16_t adc_buff[2], val[2], valAVG[2], oldval[2];
-float Temperature, V_Sense, V_Ref, Vbat, Vdd; // ADC variables
-uint32_t rawValue, rawValue2, att, avg1 = 0, avg2 = 0;
-uint16_t VrefCal, VrefInt = 0; // STM sensors
+
+// Lookup table to avoid calling pow() or looping for float precision
+static const float pow10_lookup[] = { 1.0f, 10.0f, 100.0f, 1000.0f, 10000.0f, 100000.0f, 1000000.0f };
 
 /* STATIC DECLARATIONS */
 static void vSetupTimerHeartBeat(void);
@@ -52,130 +33,49 @@ int main (void)
 	SysClockConfig();
 	GPIO_Config();
 	InterruptGPIO_Config();
-	//USB_OTG_FS_Init();
 	TIM2_Init(); // Timer 1Hz for STM Vbat and TempSensor
 	ITM_Init(); // SWV debug enable
-
 
 	/* Turns off the leds at start up*/
 	GPIOD->ODR^=GPIO_ODR_OD4; //orange
 	GPIOD->ODR^=GPIO_ODR_OD5; // red
 	GPIOG->ODR^=GPIO_ODR_OD6; // green
 
-	/* Enable communication bus */
-	BareM_StatusTypeDef Ic_s = I2C1_Init(&hi2c1, 300); // set the speed in Khz of I2C bus
-//	BareM_StatusTypeDef Ut_s = Uart3_Init(&huart3, 115200);
-//	BareM_StatusTypeDef Sp_s = SPI1_Init();
+	/**** Enable the communication bus ****/
+	BareM_StatusTypeDef Ic_s = I2C1_Init(&hi2c1, 300); // Enable I2C1 and set the speed in Khz of the bus
+	//	BareM_StatusTypeDef Ut_s = Uart3_Init(&huart3, 115200);
+	//	BareM_StatusTypeDef Sp_s = SPI1_Init();
 	while(Ic_s != Bare_OK /*|| Ut_s != Bare_OK || Sp_s != Bare_OK*/); // enable I2C bus
 
+	I2C_Bus_Recovery(&hi2c1); // avoid the very first Byte (address) after startup without response (NACK)
 
-
-	/******* INTERNAL SENSORS ***********/
-	ADC_Init((uint32_t )&ADC1->DR, (uint32_t)adc_buff, 2); 	// configure ADC for sensors & potentiometers
-	// The VREFINT_CAL value stored in VREFINT_CAL_ADDR is a 12-bit precision value stored in a 16-bit (8-bit x 2) location.
-	VrefCal = *(volatile uint16_t *)0x1FFF7A2A; // VREFIN_CAL Raw data acquired at temp. of 30°C VDDA = 3.3V 0x1FFF 7A2A - 0x1FFF 7A2B
+	/**** ADC INIT FOR SENSORS AND POTS ****/
+	ADC1_Base_Init(); // Init the ADC for stm sensors and the two pots
+	ADC1_InternalSensors_Init();
+	ADC1_Potentiometers_DMA_Init((uint32_t )&ADC1->DR, (uint32_t)adc_buff, 2); //  (uint32_t)adc_buff -> do it better
 	ADC1->SR = 0;        // clear the status register
 	ADC1->CR2 |= (1<<30); // SWSTART: Start conversion of regular channels
 
-	BaseType_t statusTask_Sensors, statusTask2;
-	(void)statusTask_Sensors; (void)statusTask2;
 
+	/****	FREERTOS INIT	****/
 	NVIC_SetPriorityGrouping(0); // gives all available bits to Pre-emption and no bits to Sub-priority (because a sub-priority cannot interrupt a running interrupt)
-	// Create tasks and tasks handles
-	TaskHandle_t xTask_SensorsHandle = NULL, xTask2Handle = NULL;
-	statusTask_Sensors = xTaskCreate(Task_Sensors, "T1", 192, NULL, 1, &xTask_SensorsHandle);
-	statusTask2 = xTaskCreate(Task2, "T2", 128, NULL, 1, &xTask2Handle);
+	BaseType_t xTaskCreatedOk = xTaskCreate(Task_Init, "Init", 512, NULL, 4, NULL); // Create the bootstrap task
+	if(xTaskCreatedOk != pdPASS) return -1; // Failure, task not created
+	// configure FreeRTOS timer
+	vSetupTimerHeartBeat();
+	// Start scheduler (never returns)
+	vTaskStartScheduler();
 
-	vSetupTimerHeartBeat(); // configure FreeRTOS timer
-	vTaskStartScheduler(); // Start scheduler (never returns)
-}
-/******	 End of main()	*********/
-
-
-void Task_Init(void *pvParameters) {
-
-    // hardware initializations (NBdelay_ms is now active)
-	ssd1306_Init(); // Init Oled I2C display
-	// startup display info
-		ssd1306_SetContrast(0x0F);
-		ssd1306_Fill(White);
-		ssd1306_UpdateScreen();
-		NBdelay_ms(2000);
-		ssd1306_Fill(Black);
-
-
-    // 2. Create your actual application tasks
-//    xTaskCreate(Task_Telemetry, "Telemetry", 256, NULL, 2, NULL);
-//    xTaskCreate(Task_Control,   "Control",   256, NULL, 3, NULL);
-
-    // 3. Delete this task (it only runs once!)
-    vTaskDelete(NULL);
+	for(;;);
 }
 
-void Task_Sensors(void *arg)
-{
-	// Function called every 2sec, TIM2 triggers the ADC that update the values every 1sec
-	// ADC internal sensors triggered by TIM2 - there is no dedicated DMA request for the injected group !
-	while (1)
-	{
-		//uxHighWaterMark = uxTaskGetStackHighWaterMark( NULL );
-		if(ADC1->SR & ADC_SR_JEOC) // flag end of conversion triggered every sec by TIM2 (no need to start conversion manually)
-		{
-			ADC1->SR &= ~ADC_SR_JEOC;  // Clear flag
-			GPIOD->ODR^=GPIO_ODR_OD4;
-			if(!alt) { // Get the chip temperature and +Vdd
+//uxHighWaterMark = uxTaskGetStackHighWaterMark( NULL );
 
-				rawValue2 = ADC1->JDR1;    // Read result from Injected Data Register 1
-				V_Sense = (float)(rawValue2 * 3.3) / 4095.0; 	// Calculate The Temperature
-				Temperature = ((V_Sense - 0.76) / 0.0025) + 25.0; // #define V_AT_25C  (1.43F); #define AVG_SLOPE (4.3F)
-				// function below replace : snprintf which is too slow with floats (with integers is fine)
-				int integer_part = (int)Temperature;
-				int decimal_part = (int)((Temperature - integer_part) * 100); // 2 decimal places
-				if (decimal_part < 0) decimal_part = -decimal_part;  // Handle negative values if necessary
-				//lv_label_set_text_fmt(objects.lab_tmp, "%d.%02d", integer_part, decimal_part);
-				VrefInt = ADC1->JDR2;
-				// calculate the actual +Vdd voltage value, including the factory-calibration data
-				Vdd = 3.3*VrefCal/VrefInt; // for higher precision on ADC
-				integer_part = (int)Vdd;
-				decimal_part = (int)((Vdd - integer_part) * 1000); // 2 decimal places
-				if (decimal_part < 0) decimal_part = -decimal_part;  // Handle negative values if necessary
-				//lv_label_set_text_fmt(objects.lab_vdd, "%d.%03d", integer_part, decimal_part);
-				// --- PREPARE FOR Vbat (Next conversion) ---
-				ADC->CCR &= ~ADC_CCR_TSVREFE; // Disable Temp Sensor
-				ADC->CCR |= ADC_CCR_VBATE;    // Enable Vbat (Muxes CH18 to Vbat) for the next call
-				alt = 1;
-			}
-			else {	// get the Battery voltage
-				rawValue2 = ADC1->JDR1;    // Read result from Injected Data Register 1
-				Vbat = ((float)rawValue2 * 3.3 / 4095.0) * 4.0;
-				int integer_part = (int)Vbat;
-				int decimal_part = (int)((Vbat - integer_part) * 1000); // 2 decimal places
-				if (decimal_part < 0) decimal_part = -decimal_part;  // Handle negative values if necessary
-				//lv_label_set_text_fmt(objects.lab_vbat, "%d.%03d", integer_part, decimal_part);
-				// --- PREPARE FOR Temperature (Next cycle) ---
-				ADC->CCR &= ~(1 << 22); 	// VBATE: VBAT disable (get temperature sensor -> ADC1_IN18 at the next passage)
-				ADC->CCR |= ADC_CCR_TSVREFE;  // Enable Temp (Muxes CH18 to Temp Sensor
-				alt = 0;
-			}
-		}
-		vTaskDelay(pdMS_TO_TICKS(2000));
-	}
-}
-
-
-void Task2(void *arg)
-{
-	while (1)
-	{
-		GPIOD->ODR^=GPIO_ODR_OD5; // red
-		vTaskDelay(pdMS_TO_TICKS(500));
-	}
-}
 
 
 void vMyHeartBeatTimerCallback(TimerHandle_t xTimer) {
     // This code runs when the timer expires - keep it short and fast!
-	GPIOK->ODR ^= GPIO_ODR_OD3; //toggle PK3 (bleu)
+	GPIOK->ODR ^= GPIO_ODR_OD3; // only to toggle PK3 (bleu)
 }
 static void vSetupTimerHeartBeat() {
     xMyHeartBeatTimer = xTimerCreate(
@@ -204,4 +104,137 @@ void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName) {
 void vApplicationMallocFailedHook(void)
 {
 	while(1);
+}
+
+
+int bare_snprintf(char* buf, size_t size, const char* format, ...) {
+	// Homemade snprintf function, runs almost 2x faster as the original (in this code: 5,5µs vs 10,2µs)
+    va_list args;
+    va_start(args, format);
+
+    char* ptr = buf;
+    char* const end = buf + size - 1;
+
+    while (*format && ptr < end) {
+        if (*format == '%' && *(format + 1)) {
+            format++;
+
+            uint8_t width = 0;
+            uint8_t precision = 6;
+
+            // --- Parse Width (e.g., %05d) ---
+            if (*format == '0') {
+                format++;
+                while (*format >= '0' && *format <= '9') {
+                    width = width * 10 + (*format - '0');
+                    format++;
+                }
+            }
+
+            // --- Parse Precision (e.g., %.3f) ---
+            if (*format == '.') {
+                format++;
+                precision = 0;
+                while (*format >= '0' && *format <= '9') {
+                    precision = precision * 10 + (*format - '0');
+                    format++;
+                }
+                if (precision > 6) precision = 6;
+            }
+
+            // --- SIGNED INTEGER (%d) ---
+            if (*format == 'd') {
+                int32_t val = va_arg(args, int32_t);
+                uint32_t uval = (val < 0) ? (uint32_t)-val : (uint32_t)val;
+                if (val < 0 && ptr < end) *ptr++ = '-';
+
+                char tmp[11];
+                int i = 10;
+                do {
+                    uint32_t next_uval = (uint32_t)(((uint64_t)uval * 0xCCCCCCCD) >> 35);
+                    tmp[i--] = (char)(uval - (next_uval * 10)) + '0';
+                    uval = next_uval;
+                } while (uval > 0);
+
+                int count = 10 - i;
+                while (width > count && ptr < end) { *ptr++ = '0'; width--; }
+                for (int j = i + 1; j <= 10 && ptr < end; j++) *ptr++ = tmp[j];
+            }
+            // --- UNSIGNED INTEGER (%u) ---
+            else if (*format == 'u') {
+                uint32_t uval = va_arg(args, uint32_t);
+                char tmp[11];
+                int i = 10;
+                do {
+                    uint32_t next_uval = (uint32_t)(((uint64_t)uval * 0xCCCCCCCD) >> 35);
+                    tmp[i--] = (char)(uval - (next_uval * 10)) + '0';
+                    uval = next_uval;
+                } while (uval > 0);
+
+                int count = 10 - i;
+                while (width > count && ptr < end) { *ptr++ = '0'; width--; }
+                for (int j = i + 1; j <= 10 && ptr < end; j++) *ptr++ = tmp[j];
+            }
+            // --- HEXADECIMAL (%x) ---
+            else if (*format == 'x') {
+                uint32_t uval = va_arg(args, uint32_t);
+                char tmp[8];
+                int i = 7;
+                do {
+                    uint32_t digit = uval & 0xF;
+                    tmp[i--] = (char)(digit < 10 ? digit + '0' : (digit - 10) + 'a');
+                    uval >>= 4;
+                } while (uval > 0);
+
+                int count = 7 - i;
+                while (width > count && ptr < end) { *ptr++ = '0'; width--; }
+                for (int j = i + 1; j <= 7 && ptr < end; j++) *ptr++ = tmp[j];
+            }
+            // --- FLOAT (%f) ---
+            else if (*format == 'f') {
+                float val = (float)va_arg(args, double);
+                if (val < 0 && ptr < end) { *ptr++ = '-'; val = -val; }
+
+                uint32_t ipart = (uint32_t)val;
+                float fpart = val - (float)ipart;
+
+                char tmp[11];
+                int i = 10;
+                uint32_t temp_ipart = ipart;
+                do {
+                    uint32_t next_i = (uint32_t)(((uint64_t)temp_ipart * 0xCCCCCCCD) >> 35);
+                    tmp[i--] = (char)(temp_ipart - (next_i * 10)) + '0';
+                    temp_ipart = next_i;
+                } while (temp_ipart > 0);
+
+                int count = 10 - i;
+                while (width > count && ptr < end) { *ptr++ = '0'; width--; }
+                for (int j = i + 1; j <= 10 && ptr < end; j++) *ptr++ = tmp[j];
+
+                if (precision > 0 && ptr < end) {
+                    *ptr++ = '.';
+                    uint32_t ifpart = (uint32_t)(fpart * pow10_lookup[precision] + 0.5f);
+                    char ftmp[8];
+                    for (int k = precision - 1; k >= 0; k--) {
+                        uint32_t next_f = (uint32_t)(((uint64_t)ifpart * 0xCCCCCCCD) >> 35);
+                        ftmp[k] = (char)(ifpart - (next_f * 10)) + '0';
+                        ifpart = next_f;
+                    }
+                    for (int k = 0; k < precision && ptr < end; k++) *ptr++ = ftmp[k];
+                }
+            }
+            // --- STRING (%s) ---
+            else if (*format == 's') {
+                char* s = va_arg(args, char*);
+                while (*s && ptr < end) *ptr++ = *s++;
+            }
+        } else {
+            *ptr++ = *format;
+        }
+        format++;
+    }
+
+    *ptr = '\0';
+    va_end(args);
+    return (int)(ptr - buf);
 }

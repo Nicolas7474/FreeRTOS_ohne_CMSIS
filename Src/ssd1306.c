@@ -3,7 +3,9 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>  // For memcpy
-#include "myTimers.h"
+#include "FreeRTOS.h"   // Must come first! Contains the kernel configuration.
+#include "task.h" //  vTaskDelay() is needed
+// #include "myTimers.h"
 #include "I2C.h"
 
 
@@ -47,7 +49,7 @@ void ssd1306_Init(void) {
     ssd1306_Reset();
 
     // Wait for the screen to boot
-    NBdelay_ms(100);
+    vTaskDelay(2000); // in scheduler, no longer NBdelay_ms(100);
 
     // Init OLED
     ssd1306_SetDisplayOn(0); //display off: value = 0xAE;
