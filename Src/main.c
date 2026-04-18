@@ -15,6 +15,7 @@
 #include <math.h>
 #include <stdarg.h>
 #include "I2C.h"
+#include "uart3.h"
 
 TimerHandle_t xMyHeartBeatTimer;
 UBaseType_t uxHighWaterMark;
@@ -42,10 +43,10 @@ int main (void)
 	GPIOG->ODR^=GPIO_ODR_OD6; // green
 
 	/**** Enable the communication bus ****/
-	BareM_StatusTypeDef Ic_s = I2C1_Init(&hi2c1, 300); // Enable I2C1 and set the speed in Khz of the bus
-	//	BareM_StatusTypeDef Ut_s = Uart3_Init(&huart3, 115200);
+	BareM_StatusTypeDef Ic_s = I2C1_Init(&hi2c1, 400); // Enable I2C1 and set the speed in Khz of the bus
+	BareM_StatusTypeDef Ut_s = Uart3_Init(&huart3, 115200);
 	//	BareM_StatusTypeDef Sp_s = SPI1_Init();
-	while(Ic_s != Bare_OK /*|| Ut_s != Bare_OK || Sp_s != Bare_OK*/); // enable I2C bus
+	while(Ic_s != Bare_OK || Ut_s != Bare_OK /* || Sp_s != Bare_OK*/); // enable I2C bus
 
 	I2C_Bus_Recovery(&hi2c1); // avoid the very first Byte (address) after startup without response (NACK)
 
@@ -53,13 +54,12 @@ int main (void)
 	ADC1_Base_Init(); // Init the ADC for stm sensors and the two pots
 	ADC1_InternalSensors_Init();
 	ADC1_Potentiometers_DMA_Init((uint32_t )&ADC1->DR, (uint32_t)adc_buff, 2); //  (uint32_t)adc_buff -> do it better
-	ADC1->SR = 0;        // clear the status register
-	ADC1->CR2 |= (1<<30); // SWSTART: Start conversion of regular channels
+
 
 
 	/****	FREERTOS INIT	****/
 	NVIC_SetPriorityGrouping(0); // gives all available bits to Pre-emption and no bits to Sub-priority (because a sub-priority cannot interrupt a running interrupt)
-	BaseType_t xTaskCreatedOk = xTaskCreate(Task_Init, "Init", 512, NULL, 4, NULL); // Create the bootstrap task
+	BaseType_t xTaskCreatedOk = xTaskCreate(Task_Init, "Init", 128, NULL, 4, NULL); // Create the bootstrap task
 	if(xTaskCreatedOk != pdPASS) return -1; // Failure, task not created
 	// configure FreeRTOS timer
 	vSetupTimerHeartBeat();

@@ -69,8 +69,10 @@ BareM_StatusTypeDef I2C1_Init(I2Cport_t *hI2C, int speedKhz) {
 	// 5. Configure the clock control registers
 	hi2c->Instance->CR1 &= ~I2C_CR1_PE; // The CCR register must be configured only when the I2C is disabled (PE = 0)
 	float scl = 0;
-	if(speedKhz < 380) { scl = 45000 / (2*speedKhz); }  // standard mode: CCR = 45.10e6 / (2 * speed)
-	else { scl = 45000 / (3*speedKhz); }  // fast mode, up to 400Khz: CCR = 45.10e6 / (3 * speed)
+	//scl = (speedKhz < 380) ? 45000 / (2*speedKhz) : 45000 / (3*speedKhz);
+	// standard mode: CCR = 45.10e6 / (2 * speed)
+	// fast mode, up to 400Khz: CCR = 45.10e6 / (3 * speed)
+	//else { return BareM_Status_I2C = Bare_ERROR; }
 	hi2c->Instance->CCR = (int)scl << 0;
 
 	// 6. Configure the rise time register
@@ -142,13 +144,17 @@ BareM_StatusTypeDef I2C_Bus_Recovery(I2Cport_t *hI2C)  	// ne fonctionne plus, b
 	hi2c->Instance->CR1 &= ~I2C_CR1_PE; // The CCR register must be configured only when the I2C is disabled (PE = 0)
 	int speedKhz = hi2c->Speed; // get the Speed of the bus in Bus_Recovery()
 	float scl = 0;
-	if(speedKhz < 380) { scl = 45000 / (2*speedKhz); }  // standard mode: CCR = 45.10e6 / (2 * speed)
-	else { scl = 45000 / (3*speedKhz); }  // fast mode, up to 400Khz: CCR = 45.10e6 / (3 * speed)
-	hi2c->Instance->CCR = (int)scl << 0;
+	if(speedKhz < 101) scl = 45000 / (2*speedKhz);  // standard mode: CCR = 45.10e6 / (2 * speed)
+	else {
+		scl = 45000 / (3*speedKhz); // duty cycle = 1/3 -> allow more time to detect the edges and to sample the signal
+		hi2c->Instance->CCR |= (1 << 15); // F/S: master mode selection (1 = Fast mode)
+	}
+	hi2c->Instance->CCR |= (int)scl << 0;
 
 	// 6. Configure the rise time register
-	if(speedKhz < 200)	hi2c->Instance->TRISE = 46;  // in Sm mode, the max allowed SCL rise time is 1000ns -> TRISE = (1000ns / (1/45.10e6)ns)
-	else hi2c->Instance->TRISE = 14;  // for 300ns
+	if(speedKhz < 101)	hi2c->Instance->TRISE = 46;  // in Sm mode, the max allowed SCL rise time is 1000ns -> TRISE = (1000ns / (1/45.10e6)ns)
+	if(speedKhz > 100) hi2c->Instance->TRISE = 14;  // for 300ns
+	if(speedKhz > 800) hi2c->Instance->TRISE = 6;  // for 120ns (who knows...)
 
 	hi2c->Instance->CR1 |= I2C_CR1_PE; // Enable I2C
 	Delay_us_TIM7(500);
@@ -300,10 +306,8 @@ BareM_StatusTypeDef I2C_Mem_Write_IT(I2Cport_t *hI2C, uint16_t slaveAddr, uint16
 
 	if(hi2c->State == I2C_STATE_ERROR) hi2c->State = I2C_STATE_READY; // reset the unlock 'error' state
 
-	while(hi2c->State != I2C_STATE_READY)
-	{
-		if (GetSysTick() - timeout_counter > 1000)
-		{
+	while(hi2c->State != I2C_STATE_READY) {
+		if (GetSysTick() - timeout_counter > 1000) {
 			hi2c->State = I2C_STATE_ERROR;
 			return BareM_Status_I2C = Bare_TIMEOUT;
 		}
