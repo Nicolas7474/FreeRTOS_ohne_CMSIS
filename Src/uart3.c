@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include <string.h>
+#include "main.h"
 #include <math.h>
 #include "uart3.h"
 #include "stm32f469xx.h"
@@ -115,7 +116,7 @@ BareM_StatusTypeDef Uart3_Init(uartPort_t *huart, int baudrate) {
 	huartRx->Instance->CR1 |= USART_CR1_RE | USART_CR1_TE | USART_CR1_RXNEIE | USART_CR1_IDLEIE; //Enable the Receiver and Transmitter, Rx interrupts, Idle line
 	huartRx->Instance->CR1 &= ~USART_CR1_TXEIE; // disable Tx interrupts
 
-	NVIC_SetPriority(USART_IRQn, 4);
+	NVIC_SetPriority(USART_IRQn, 10); // compatible with FreeRTOS
 	NVIC_EnableIRQ(USART_IRQn);
 
 	return BareM_Status_Uart3 = Bare_OK;
@@ -331,7 +332,7 @@ BareM_StatusTypeDef UART_Send_IT(uint8_t *buf, uint16_t len) {
 	/* and TXE=1 when idle ! (do not enable TXE interrupt until you have smthg to send. Disable it BEFORE writing the last char to be sent)
 		TXE: Transmit data register empty: This bit is set by hardware when the content of the TDR register has been transferred into the shift register.
 		0: Data is not transferred to the shift register ;  1: Data is transferred to the shift register  */
-	//while(!(Uart3_Status & UART3_IDLE)); // blocking while if we want BareM_Status_Uart3 reflects the real status
+	while(!(Uart3_Status & UART3_IDLE)) { vTaskDelay(1); } // give time to FreeRTOS to breathe - non blocking
 	return BareM_Status_Uart3 = Bare_OK;
 }
 

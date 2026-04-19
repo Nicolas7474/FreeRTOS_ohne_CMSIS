@@ -92,7 +92,7 @@ void SysClockConfig (void)
 	RTC->CR |= RTC_CR_WUTE; // Enable the Wakeup Timer (1U<<10)
 	RTC->WPR = RTC_WPR_KEY; // Enable the write protection for RTC registers (0xFF)
 
-	NVIC_SetPriority(RTC_WKUP_IRQn, 10);
+	NVIC_SetPriority(RTC_WKUP_IRQn, 14);
 	NVIC_EnableIRQ(RTC_WKUP_IRQn);
 }
 
@@ -102,6 +102,7 @@ void GPIO_Config (void)
 	// 1. Enable the GPIO CLOCK
 	RCC->AHB1ENR |= (1<<0); // GPIO-A
 	RCC->AHB1ENR |= (1<<1); // GPIO-B
+	RCC->AHB1ENR |= (1<<2); // GPIO-C
 	RCC->AHB1ENR |= (1<<3); // GPIO-D
 	RCC->AHB1ENR |= (1<<6); // GPIO-G
 	RCC->AHB1ENR |= (1<<10); // GPIO-K

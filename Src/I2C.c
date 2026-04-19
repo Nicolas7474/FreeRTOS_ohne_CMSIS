@@ -80,9 +80,9 @@ BareM_StatusTypeDef I2C1_Init(I2Cport_t *hI2C, int speedKhz) {
 	else hi2c->Instance->TRISE = 14;  // for 300ns
 
 	// 7. Configure Priority of Interrupts in I2C and NVIC
-	NVIC_SetPriority(I2C2_EV_IRQn, 5);
+	NVIC_SetPriority(I2C1_EV_IRQn, 6); // compatible with FreeRtos
 	NVIC_EnableIRQ(I2C1_EV_IRQn); // STM32 specific Interrupt Number = 31 (position in Vector table)
-	NVIC_SetPriority(I2C2_ER_IRQn, 5);
+	NVIC_SetPriority(I2C1_ER_IRQn, 6);
 	NVIC_EnableIRQ(I2C1_ER_IRQn);// STM32 specific Interrupt Number = 32
 
 	//8. Program the I2C_CR1 register to enable the peripheral
@@ -220,11 +220,12 @@ BareM_StatusTypeDef I2C_MasterTransmit_IT(I2Cport_t *hI2C, uint8_t slaveAddr, ui
 	else { return BareM_Status_I2C = Bare_ERROR; }
 
 	// before starting a master communication, it is good practice to check the if the bus is busy
-	while(hi2c->State != I2C_STATE_READY && hi2c->State != I2C_STATE_ERROR) {
-		if (GetSysTick() - timeout_counter > 1000) {
+	while(hi2c->State != I2C_STATE_READY && hi2c->State != I2C_STATE_ERROR){
+		if (GetSysTick() - timeout_counter > 20) {
 			hi2c->State = I2C_STATE_ERROR;
 			return BareM_Status_I2C = Bare_TIMEOUT;
 		}
+		vTaskDelay(1);	// Yield to other tasks for 1 tick to avoid "blocking busy-waiting"
 	}
 
 	hi2c->RegBuff = pData; // Register address, command
@@ -239,10 +240,11 @@ BareM_StatusTypeDef I2C_MasterTransmit_IT(I2Cport_t *hI2C, uint8_t slaveAddr, ui
 	hi2c->Instance->CR1 |= I2C_CR1_START; // Trigger Start Bit Interrupt, the rest is handled in the ISR
 
 	while(hi2c->State != I2C_STATE_READY) {
-		if (GetSysTick() - timeout_counter > 1000) {
+		if (GetSysTick() - timeout_counter > 20) {
 			hi2c->State = I2C_STATE_ERROR;
 			return BareM_Status_I2C = Bare_TIMEOUT;
 		}
+		vTaskDelay(1);	// Yield to other tasks for 1 tick to avoid "blocking busy-waiting"
 	}
 	return BareM_Status_I2C = Bare_OK;
 }
@@ -259,14 +261,14 @@ BareM_StatusTypeDef I2C_MasterReceive_IT(I2Cport_t *hI2C, uint8_t slaveAddr, uin
 	}
 	else { return BareM_Status_I2C = Bare_ERROR; }
 
-	while(hi2c->State != I2C_STATE_READY && hi2c->State != I2C_STATE_ERROR)
-	{
-		if (GetSysTick() - timeout_counter > 1000)
-		{
+	while(hi2c->State != I2C_STATE_READY && hi2c->State != I2C_STATE_ERROR) {
+		if (GetSysTick() - timeout_counter > 1000) {
 			hi2c->State = I2C_STATE_ERROR;
 			return BareM_Status_I2C = Bare_TIMEOUT;
 		}
+		vTaskDelay(1);	// Yield to other tasks for 1 tick to avoid "blocking busy-waiting"
 	}
+
 
 	hi2c->RegBuff = pData; // Register address, command
 	hi2c->RxBuff = RxBuffer;
@@ -283,11 +285,15 @@ BareM_StatusTypeDef I2C_MasterReceive_IT(I2Cport_t *hI2C, uint8_t slaveAddr, uin
 	hi2c->Instance->CR1 |= I2C_CR1_ACK;
 	hi2c->Instance->CR1 |= I2C_CR1_START; // Trigger Start Bit Interrupt, the rest is handled in the ISR
 
+	/* Small delay allows the scheduler to breathe inside loops. This ensures that even if the I2C interrupt
+	has a lower priority than the task, the interrupt can still fire during the "sleep" window.
+	Never use a bare while(state != READY) in an RTOS task; it’s a recipe for a hang.*/
 	while(hi2c->State != I2C_STATE_READY) {
 		if (GetSysTick() - timeout_counter > 1000) {
 			hi2c->State = I2C_STATE_ERROR;
 			return BareM_Status_I2C = Bare_TIMEOUT;
 		}
+		vTaskDelay(1);	// Yield to other tasks for 1 tick to avoid "blocking busy-waiting"
 	}
 	return BareM_Status_I2C = Bare_OK;
 }
@@ -307,10 +313,11 @@ BareM_StatusTypeDef I2C_Mem_Write_IT(I2Cport_t *hI2C, uint16_t slaveAddr, uint16
 	if(hi2c->State == I2C_STATE_ERROR) hi2c->State = I2C_STATE_READY; // reset the unlock 'error' state
 
 	while(hi2c->State != I2C_STATE_READY) {
-		if (GetSysTick() - timeout_counter > 1000) {
+		if (GetSysTick() - timeout_counter > 20) {
 			hi2c->State = I2C_STATE_ERROR;
 			return BareM_Status_I2C = Bare_TIMEOUT;
 		}
+		vTaskDelay(1);	// Yield to other tasks for 1 tick to avoid "blocking busy-waiting"
 	}
 
 	hi2c->SlaveAddr   = slaveAddr;
@@ -327,12 +334,13 @@ BareM_StatusTypeDef I2C_Mem_Write_IT(I2Cport_t *hI2C, uint16_t slaveAddr, uint16
 	hi2c->Instance->CR1 |= I2C_CR1_ACK;
 	hi2c->Instance->CR1 |= I2C_CR1_START;  // Trigger Start Bit Interrupt, the rest is handled in the ISR
 
-	while(hi2c->State != I2C_STATE_READY);/* {
+	while(hi2c->State != I2C_STATE_READY) {
 		if (GetSysTick() - timeout_counter > 20) {
 			hi2c->State = I2C_STATE_ERROR;
 			return BareM_Status_I2C = Bare_TIMEOUT;
 		}
-	}*/
+		vTaskDelay(1);	// Yield to other tasks for 1 tick to avoid "blocking busy-waiting"
+	}
 	return BareM_Status_I2C = Bare_OK;
 }
 
@@ -349,14 +357,14 @@ BareM_StatusTypeDef I2C_Mem_Read_IT(I2Cport_t *hI2C, uint16_t slaveAddr, uint16_
 
 	if(hi2c->State == I2C_STATE_ERROR) hi2c->State = I2C_STATE_READY; // reset the unlock 'error' state
 
-	while(hi2c->State != I2C_STATE_READY)
-	{
-		if (GetSysTick() - timeout_counter > 1000)
-		{
+	while(hi2c->State != I2C_STATE_READY) {
+		if (GetSysTick() - timeout_counter > 1000) {
 			hi2c->State = I2C_STATE_ERROR;
 			return BareM_Status_I2C = Bare_TIMEOUT;
 		}
+		vTaskDelay(1);	// Yield to other tasks for 1 tick to avoid "blocking busy-waiting"
 	}
+
 
 	//hi2c->test = 0;
 	hi2c->SlaveAddr   = slaveAddr;
@@ -378,6 +386,7 @@ BareM_StatusTypeDef I2C_Mem_Read_IT(I2Cport_t *hI2C, uint16_t slaveAddr, uint16_
 			hi2c->State = I2C_STATE_ERROR;
 			return BareM_Status_I2C = Bare_TIMEOUT;
 		}
+		vTaskDelay(1);	// Yield to other tasks for 1 tick to avoid "blocking busy-waiting"
 	}
 	return BareM_Status_I2C = Bare_OK;
 }

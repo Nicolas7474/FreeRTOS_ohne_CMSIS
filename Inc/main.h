@@ -14,6 +14,10 @@
 #include "myFirst_adc.h"
 #include "myTasks.h"
 
+#include "lvgl.h"
+#include "ui.h" // EEZ
+#include "vars.h" // variables from EEZ
+
 // FreeRTOS includes
 #include "FreeRTOS.h"   // Must come first; Contains the kernel configuration.
 #include "task.h"       // Required for xTaskCreate, vTaskStartScheduler, and vTaskDelay.
@@ -27,4 +31,10 @@
 #include "BareM_Def.h"
 
 int bare_snprintf(char* buf, size_t size, const char* format, ...); // faster equivalent of snprintf()
+
+
+
+
+
+
 

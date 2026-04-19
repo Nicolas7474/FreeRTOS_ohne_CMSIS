@@ -52,7 +52,7 @@ void TIM3config (uint16_t Timeout) //  one-pulse length for I2C Timeout
 	TIM3->DIER |= TIM_DIER_UIE; // Enable the hardware interrupt; (1U<<0); 1: Update interrupt enabled;
 	TIM3->CR1 |= TIM_CR1_OPM; 	// Set One-Pulse Mode (bit set: Counter stops counting at the next update event (clearing the bit CEN))
 	TIM3->SR = 0;
-	NVIC_SetPriority(TIM3_IRQn, 2);
+	NVIC_SetPriority(TIM3_IRQn, 6); // FreeRTOS-compatible
 	NVIC_EnableIRQ(TIM3_IRQn); // basic ARM Cortex element defined in core_cm4.h
 }
 
@@ -87,7 +87,7 @@ void PWM_TIM5_Init(void) {
     TIM5->CR1 |= TIM_CR1_CEN;              // Enable Counter
 
     // 6. Set initial Duty Cycle (50%)
-    TIM5->CCR2 = 100;    // must store a value between 0 and ARR (999) into TIM5->CCR2
+    TIM5->CCR2 = 130;    // must store a value between 0 and ARR (999) into TIM5->CCR2
 }
 
 
@@ -153,7 +153,7 @@ void TIM8_Init (void)
 
 	TIM8->CCMR1 &= ~(TIM_CCMR1_IC1F | TIM_CCMR1_IC2F); // Input capture filter; defines the freq used to sample TI1 input and the length of the digital filter applied to TI1
 	TIM8->CCMR1 |= (0x3 << TIM_CCMR1_IC1F_Pos) | (0x3 << TIM_CCMR1_IC2F_Pos);	// 0011: Sample at fCK_INT, N=8. This is usually sufficient for most mechanical encoders
-	TIM8->CR1 &= ~TIM_CR1_CKD; 	// Encoder is still jittery ? you can increase the filter duration. The sampling freq can be divided down from the internal clock using the DTS (Dead-Time and Sampling) clock divider
+	TIM8->CR1 &= ~TIM_CR1_CKD_1; 	// Encoder is still jittery ? you can increase the filter duration. The sampling freq can be divided down from the internal clock using the DTS (Dead-Time and Sampling) clock divider
 	TIM8->PSC = 0; 		// No prescaler
 	TIM8->ARR = 0xFFFF; 	// reload value at maximum
 	TIM8->CNT = 0; // Clear counter
@@ -165,7 +165,7 @@ void TIM8_Init (void)
 	TIM8->DIER |= TIM_DIER_CC2IE; // Interrupt on every transition of CH2 (optionnal)
 //	NVIC_SetPriority(TIM8_UP_TIM13_IRQn, 2);
 //	NVIC_EnableIRQ(TIM8_UP_TIM13_IRQn);
-	NVIC_SetPriority(TIM8_CC_IRQn, 12);
+	NVIC_SetPriority(TIM8_CC_IRQn, 12); // low priority (comply with configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY)
 	NVIC_EnableIRQ(TIM8_CC_IRQn);
 	//NVIC_SetPriority(TIM8_TRG_COM_TIM14_IRQn, 2);
 	//NVIC_EnableIRQ(TIM8_TRG_COM_TIM14_IRQn);

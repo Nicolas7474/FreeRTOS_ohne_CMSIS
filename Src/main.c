@@ -16,16 +16,16 @@
 #include <stdarg.h>
 #include "I2C.h"
 #include "uart3.h"
+#include "SPI1.h"
+
 
 TimerHandle_t xMyHeartBeatTimer;
-UBaseType_t uxHighWaterMark;
 
 // Lookup table to avoid calling pow() or looping for float precision
 static const float pow10_lookup[] = { 1.0f, 10.0f, 100.0f, 1000.0f, 10000.0f, 100000.0f, 1000000.0f };
 
-/* STATIC DECLARATIONS */
 static void vSetupTimerHeartBeat(void);
-
+static void vMyHeartBeatTimerCallback(TimerHandle_t xTimer);
 
 int main (void)
 {
@@ -36,6 +36,8 @@ int main (void)
 	InterruptGPIO_Config();
 	TIM2_Init(); // Timer 1Hz for STM Vbat and TempSensor
 	ITM_Init(); // SWV debug enable
+	PWM_TIM5_Init(); // PWM backlight LCD
+	TIM8_Init(); // TIM8 in Encoder Mode
 
 	/* Turns off the leds at start up*/
 	GPIOD->ODR^=GPIO_ODR_OD4; //orange
@@ -45,8 +47,8 @@ int main (void)
 	/**** Enable the communication bus ****/
 	BareM_StatusTypeDef Ic_s = I2C1_Init(&hi2c1, 400); // Enable I2C1 and set the speed in Khz of the bus
 	BareM_StatusTypeDef Ut_s = Uart3_Init(&huart3, 115200);
-	//	BareM_StatusTypeDef Sp_s = SPI1_Init();
-	while(Ic_s != Bare_OK || Ut_s != Bare_OK /* || Sp_s != Bare_OK*/); // enable I2C bus
+	BareM_StatusTypeDef Sp_s = SPI1_Init();
+	while(Ic_s != Bare_OK || Ut_s != Bare_OK || Sp_s != Bare_OK); // enable I2C bus
 
 	I2C_Bus_Recovery(&hi2c1); // avoid the very first Byte (address) after startup without response (NACK)
 
@@ -55,11 +57,9 @@ int main (void)
 	ADC1_InternalSensors_Init();
 	ADC1_Potentiometers_DMA_Init((uint32_t )&ADC1->DR, (uint32_t)adc_buff, 2); //  (uint32_t)adc_buff -> do it better
 
-
-
 	/****	FREERTOS INIT	****/
 	NVIC_SetPriorityGrouping(0); // gives all available bits to Pre-emption and no bits to Sub-priority (because a sub-priority cannot interrupt a running interrupt)
-	BaseType_t xTaskCreatedOk = xTaskCreate(Task_Init, "Init", 128, NULL, 4, NULL); // Create the bootstrap task
+	BaseType_t xTaskCreatedOk = xTaskCreate(Task_Init, "Init", 256, NULL, 4, NULL); // Create the bootstrap task
 	if(xTaskCreatedOk != pdPASS) return -1; // Failure, task not created
 	// configure FreeRTOS timer
 	vSetupTimerHeartBeat();
@@ -69,14 +69,9 @@ int main (void)
 	for(;;);
 }
 
-//uxHighWaterMark = uxTaskGetStackHighWaterMark( NULL );
 
 
 
-void vMyHeartBeatTimerCallback(TimerHandle_t xTimer) {
-    // This code runs when the timer expires - keep it short and fast!
-	GPIOK->ODR ^= GPIO_ODR_OD3; // only to toggle PK3 (bleu)
-}
 static void vSetupTimerHeartBeat() {
     xMyHeartBeatTimer = xTimerCreate(
         "AutoTimer",            // Name for debugging
@@ -90,6 +85,10 @@ static void vSetupTimerHeartBeat() {
         // Timers don't start automatically; you must start them
         xTimerStart(xMyHeartBeatTimer, 0);
     }
+}
+static void vMyHeartBeatTimerCallback(TimerHandle_t xTimer) {
+    // This code runs when the timer expires - keep it short and fast!
+	GPIOK->ODR ^= GPIO_ODR_OD3; // only to toggle PK3 (bleu)
 }
 
 
@@ -105,6 +104,8 @@ void vApplicationMallocFailedHook(void)
 {
 	while(1);
 }
+
+
 
 
 int bare_snprintf(char* buf, size_t size, const char* format, ...) {
