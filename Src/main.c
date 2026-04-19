@@ -2,9 +2,10 @@
 /*  FreeRTOS Project - no CMSIS	/ MXCube / HAL  *  FreeRTOS Kernel V11.1.0  *  Avril 2026									*/
 /*
  * Example with several components:
- * - Internal STM32 sensors values (temp, voltage) displayed via SSD1306 (Oled driver)
- * -
- * 														*/
+ * - Internal STM32 sensors values (temp, voltages) displayed on SSD306 (I2C1) and ST7796S (SPI1)
+ * - HTU21D values and 10K potentiometer value (ADC) displayed on SSD1306
+ * - MUP6050 values sent to uart (pot. value too)
+ * - Rotary encoder to set the LCD brightness												*/
 /********************************************************************************************/
 // GPIOG->ODR^=GPIO_ODR_OD6; //toggle PG6 (green)
 // turns off: GPIOG->BSRR = GPIO_BSRR_BS6;
@@ -70,8 +71,6 @@ int main (void)
 }
 
 
-
-
 static void vSetupTimerHeartBeat() {
     xMyHeartBeatTimer = xTimerCreate(
         "AutoTimer",            // Name for debugging
@@ -104,8 +103,6 @@ void vApplicationMallocFailedHook(void)
 {
 	while(1);
 }
-
-
 
 
 int bare_snprintf(char* buf, size_t size, const char* format, ...) {
